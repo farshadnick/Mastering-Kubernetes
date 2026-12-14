@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-key-generator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis-key-generator
+  template:
+    metadata:
+      labels:
+        app: redis-key-generator
+    spec:
+      containers:
+        - name: generator
+          image: goodsmileduck/redis-cli:latest
+          env:
+            - name: REDIS_HOST
+              value: "redis.default.svc.cluster.local"
+            - name: REDIS_PORT
+              value: "6379"
+            - name: REDISCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: redis-secret
+                  key: password
+
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              while true; do
+                KEY="test:$(cat /proc/sys/kernel/random/uuid)"
+                VALUE="$(date +%s)"
+
+                redis-cli \
+                  -h "$REDIS_HOST" \
+                  -p "$REDIS_PORT" \
+                  SET "$KEY" "$VALUE" EX 3600
+
+                echo "Generated key: $KEY"
+                sleep 1
+              done
+
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
