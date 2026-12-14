@@ -1,3 +1,14 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: redis-generator-secret
+type: Opaque
+stringData:
+  REDIS_HOST: "redis.default.svc.cluster.local"
+  REDIS_PORT: "6379"
+  REDISCLI_AUTH: "YOUR_REDIS_PASSWORD"
+
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,31 +26,48 @@ spec:
       containers:
         - name: generator
           image: goodsmileduck/redis-cli:latest
+          imagePullPolicy: IfNotPresent
+
+          envFrom:
+            - secretRef:
+                name: redis-generator-secret
+
           env:
-            - name: REDIS_HOST
-              value: "redis.default.svc.cluster.local"
-            - name: REDIS_PORT
-              value: "6379"
-            - name: REDISCLI_AUTH
-              valueFrom:
-                secretKeyRef:
-                  name: redis-secret
-                  key: password
+            - name: KEY_PREFIX
+              value: "test"
+            - name: KEY_TTL
+              value: "3600"
+            - name: INTERVAL
+              value: "1"
 
           command: ["/bin/sh", "-c"]
           args:
             - |
+              echo "Connecting to Redis: $REDIS_HOST:$REDIS_PORT"
+
+              until [ "$(redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" PING)" = "PONG" ]; do
+                echo "Waiting for Redis..."
+                sleep 5
+              done
+
+              echo "Successfully connected to Redis"
+
               while true; do
-                KEY="test:$(cat /proc/sys/kernel/random/uuid)"
+                KEY="${KEY_PREFIX}:$(cat /proc/sys/kernel/random/uuid)"
                 VALUE="$(date +%s)"
 
-                redis-cli \
+                RESULT=$(redis-cli \
                   -h "$REDIS_HOST" \
                   -p "$REDIS_PORT" \
-                  SET "$KEY" "$VALUE" EX 3600
+                  SET "$KEY" "$VALUE" EX "$KEY_TTL")
 
-                echo "Generated key: $KEY"
-                sleep 1
+                if [ "$RESULT" = "OK" ]; then
+                  echo "Generated key: $KEY"
+                else
+                  echo "Failed to generate key: $RESULT"
+                fi
+
+                sleep "$INTERVAL"
               done
 
           resources:
